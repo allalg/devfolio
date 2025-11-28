@@ -7,7 +7,7 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 from typing import Dict, List, Any
-from models.embedding_model import generate_embedding
+from models.embedding_model import generate_query_embedding
 from backend.db.chroma_db import get_chroma_db
 
 
@@ -23,8 +23,8 @@ def semantic_search(query: str, top_k: int = 5) -> Dict[str, Any]:
         Dictionary containing search results with doc_ids, documents, metadata, and distances
     """
     try:
-        # Generate query embedding
-        query_embedding = generate_embedding(query)
+        # Generate query embedding using EmbeddingGemma's query encoder
+        query_embedding = generate_query_embedding(query)
         
         # Perform search in ChromaDB
         chroma_db = get_chroma_db()
@@ -36,12 +36,19 @@ def semantic_search(query: str, top_k: int = 5) -> Dict[str, Any]:
         # Format results for better readability
         formatted_results = []
         for i in range(len(results["doc_ids"])):
+            distance = results["distances"][i]
+            # For cosine distance in Chroma, distance ~= 1 - cosine_similarity.
+            # We expose both a `relevance_score` (backwards compatible) and a
+            # `vector_score` field which is explicitly the cosine similarity.
+            cosine_sim = 1 - distance
+
             formatted_results.append({
                 "doc_id": results["doc_ids"][i],
                 "document": results["documents"][i],
                 "metadata": results["metadatas"][i],
-                "distance": results["distances"][i],
-                "relevance_score": 1 - results["distances"][i]  # Convert distance to similarity
+                "distance": distance,
+                "relevance_score": cosine_sim,
+                "vector_score": cosine_sim,
             })
         
         return {
@@ -134,12 +141,15 @@ def get_similar_documents(doc_id: str, top_k: int = 5) -> Dict[str, Any]:
         formatted_results = []
         for i in range(len(results["doc_ids"])):
             if results["doc_ids"][i] != doc_id:
+                distance = results["distances"][i]
+                cosine_sim = 1 - distance
                 formatted_results.append({
                     "doc_id": results["doc_ids"][i],
                     "document": results["documents"][i],
                     "metadata": results["metadatas"][i],
-                    "distance": results["distances"][i],
-                    "relevance_score": 1 - results["distances"][i]
+                    "distance": distance,
+                    "relevance_score": cosine_sim,
+                    "vector_score": cosine_sim,
                 })
         
         # Limit to top_k results

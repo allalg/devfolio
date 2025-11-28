@@ -9,7 +9,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 from typing import Dict, List, Optional, Any
 
-from models.embedding_model import generate_embedding
+from models.embedding_model import generate_document_embedding
 from backend.db.chroma_db import get_chroma_db
 from backend.db.graph_db import get_graph_db
 from backend.services.entity_extractor import extract_entities_spacy
@@ -39,8 +39,11 @@ def ingest_document(
         Dictionary with ingestion results
     """
     try:
-        # Step 1: Generate embedding
-        embedding = generate_embedding(text)
+        # Step 1: Generate embedding (document encoder, include title if available)
+        title = None
+        if metadata and isinstance(metadata, dict):
+            title = metadata.get("title")
+        embedding = generate_document_embedding(text, title=title)
         
         # Step 2: Store in ChromaDB
         chroma_db = get_chroma_db()

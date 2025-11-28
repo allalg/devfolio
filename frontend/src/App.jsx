@@ -32,6 +32,7 @@ function App() {
   const [docId, setDocId] = useState('');
   const [docText, setDocText] = useState('');
   const [uploadMessage, setUploadMessage] = useState(null);
+  const [uploadLoading, setUploadLoading] = useState(false);
 
   // Shared query for semantic + hybrid
   const [query, setQuery] = useState('');
@@ -55,6 +56,9 @@ function App() {
   // Stats state
   const stats = useAsyncState(null);
 
+  // Used to force remount SidebarDocuments when we want it to reload data
+  const [sidebarVersion, setSidebarVersion] = useState(0);
+
   const fetchStats = useCallback(() => {
     return stats
       .wrap(async () => {
@@ -69,20 +73,23 @@ function App() {
 
   // Relationships state
   const [relDocId, setRelDocId] = useState('');
+  // ID of the document for which relationship data is currently loaded
+  const [relActiveDocId, setRelActiveDocId] = useState('');
   const [relDepth, setRelDepth] = useState('2');
   const relationships = useAsyncState(null);
   const neighbors = useAsyncState(null);
+
+  // UI state for graph visualization
+  const [isGraphMaximized, setIsGraphMaximized] = useState(false);
 
   const topSemanticResults = useMemo(() => {
     if (!semantic.state || !semantic.state.results) return [];
     return semantic.state.results.slice(0, 10);
   }, [semantic.state]);
 
-  // Auto-refresh stats every 5 seconds
+  // Fetch stats once on mount (no auto-refresh)
   useEffect(() => {
     fetchStats();
-    const id = setInterval(fetchStats, 5000);
-    return () => clearInterval(id);
   }, [fetchStats]);
 
   const handleAddDocument = async (e) => {
@@ -93,6 +100,7 @@ function App() {
       return;
     }
 
+    setUploadLoading(true);
     try {
       const res = await fetch(`${API_BASE_URL}/add_document`, {
         method: 'POST',
@@ -112,8 +120,14 @@ function App() {
       });
       setDocId('');
       setDocText('');
+
+      // Refresh stats and documents list after successful upload
+      fetchStats();
+      setSidebarVersion((v) => v + 1);
     } catch (err) {
       setUploadMessage({ type: 'error', text: err.message || 'Failed to add document.' });
+    } finally {
+      setUploadLoading(false);
     }
   };
 
@@ -159,7 +173,10 @@ function App() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || `Relationships failed with status ${res.status}`);
       }
-      return res.json();
+      const data = await res.json();
+      // Once we have fresh data, update the active doc id so the graph matches
+      setRelActiveDocId(id);
+      return data;
     }).catch(() => undefined);
 
     // Graph neighbors for optional extra info
@@ -185,7 +202,7 @@ function App() {
   return (
     <div className="app-container">
       <aside className="sidebar-column">
-        <SidebarDocuments onStatsChange={fetchStats} />
+        <SidebarDocuments key={sidebarVersion} onStatsChange={fetchStats} />
       </aside>
 
       <div className="left-column">
@@ -219,8 +236,8 @@ function App() {
               />
             </div>
             <div className="button-row">
-              <button type="submit" disabled={semantic.loading || hybrid.loading}>
-                {semantic.loading || hybrid.loading ? 'Working...' : 'Add Document'}
+              <button type="submit" disabled={uploadLoading}>
+                {uploadLoading ? 'Adding…' : 'Add Document'}
               </button>
             </div>
             <p className="helper-text">
@@ -394,7 +411,7 @@ function App() {
         <section className="card" id="stats-panel">
           <h2>System Statistics</h2>
           <p className="helper-text">
-            Auto-refreshes every 5 seconds from <code>GET /stats</code>.
+            Fetched on page load and after document changes from <code>GET /stats</code>.
           </p>
           <div className="stats-grid">
             <div className="stat-card">
@@ -459,6 +476,9 @@ function App() {
             >
               <option value="1">1</option>
               <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
             </select>
           </div>
           <div className="button-row">
@@ -541,23 +561,69 @@ function App() {
 
         {/* SECTION 6 — GRAPH VISUALIZATION */}
         <section className="card" id="graph-visualization-panel">
-          <h2>Graph Visualization</h2>
+          <div className="graph-panel-header">
+            <h2>Graph Visualization</h2>
+            <button
+              type="button"
+              className="graph-maximize-btn graph-window-btn"
+              title="Maximize graph"
+              aria-label="Maximize graph"
+              onClick={() => setIsGraphMaximized(true)}
+            >
+              <span className="graph-window-icon">
+                <span className="square back" />
+                <span className="square front" />
+              </span>
+            </button>
+          </div>
           <p className="helper-text">
             Visual representation of nodes and edges from the relationship query above.
           </p>
           <GraphVisualization
             relationshipsData={relationships.state}
             neighborsData={neighbors.state}
-            docId={relDocId}
+            docId={relActiveDocId}
           />
         </section>
       </aside>
+
+      {isGraphMaximized && (
+        <div className="graph-viz-modal">
+          <div
+            className="graph-viz-modal-backdrop"
+            onClick={() => setIsGraphMaximized(false)}
+          />
+          <div className="graph-viz-modal-content">
+            <div className="graph-viz-modal-header">
+              <h2>Graph Visualization</h2>
+              <button
+                type="button"
+                className="graph-modal-close-btn graph-window-btn"
+                title="Restore graph"
+                aria-label="Restore graph"
+                onClick={() => setIsGraphMaximized(false)}
+              >
+                <span className="graph-window-icon">
+                  <span className="square back" />
+                  <span className="square front" />
+                </span>
+              </button>
+            </div>
+            <GraphVisualization
+              relationshipsData={relationships.state}
+              neighborsData={neighbors.state}
+              docId={relActiveDocId}
+              fullscreen
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 // Graph Visualization Component
-function GraphVisualization({ relationshipsData, neighborsData, docId }) {
+function GraphVisualization({ relationshipsData, neighborsData, docId, fullscreen = false }) {
   const canvasRef = useRef(null);
   const [hoveredNode, setHoveredNode] = useState(null);
   const [nodes, setNodes] = useState([]);
@@ -798,14 +864,23 @@ function GraphVisualization({ relationshipsData, neighborsData, docId }) {
   };
 
   const handleWheel = (e) => {
+    // Prevent the browser from scrolling/zooming the whole page when zooming the graph
     e.preventDefault();
-    
+    e.stopPropagation();
+
+    // If the browser is treating this as a pinch-zoom (ctrlKey), don't adjust our own zoom
+    if (e.ctrlKey) {
+      return;
+    }
+
+    if (!canvasRef.current) return;
+
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
 
-    // Calculate zoom
+    // Calculate zoom based on wheel direction
     const delta = -e.deltaY;
     const zoomFactor = delta > 0 ? 1.1 : 0.9;
     const newZoom = Math.max(0.3, Math.min(3, zoom * zoomFactor));
@@ -834,6 +909,9 @@ function GraphVisualization({ relationshipsData, neighborsData, docId }) {
     setPan({ x: 0, y: 0 });
   };
 
+  const canvasWidth = fullscreen ? 960 : 380;
+  const canvasHeight = fullscreen ? 540 : 400;
+
   if (!relationshipsData && !neighborsData) {
     return (
       <div className="graph-viz-empty">
@@ -860,9 +938,10 @@ function GraphVisualization({ relationshipsData, neighborsData, docId }) {
       </div>
       <canvas
         ref={canvasRef}
-        width={380}
-        height={400}
-        className="graph-viz-canvas"
+        width={canvasWidth}
+        height={canvasHeight}
+        className={fullscreen ? 'graph-viz-canvas fullscreen' : 'graph-viz-canvas'}
+        style={{ touchAction: 'none' }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}

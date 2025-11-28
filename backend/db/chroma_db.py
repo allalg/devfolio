@@ -9,9 +9,13 @@ import os
 
 
 class ChromaDBManager:
-    """Manager for ChromaDB operations"""
+    """Manager for ChromaDB operations.
+
+    For the deterministic Redis example and other mock scenarios, we use a
+    dedicated Chroma store and collection with small (6-dim) embeddings.
+    """
     
-    def __init__(self, persist_directory: str = "./data/chroma_store"):
+    def __init__(self, persist_directory: str = "./data/chroma_store_mock6"):
         """
         Initialize ChromaDB client with persistence
         
@@ -26,10 +30,21 @@ class ChromaDBManager:
         # Initialize persistent client
         self.client = chromadb.PersistentClient(path=persist_directory)
         
-        # Get or create collection
+        # Get or create collection.
+        #
+        # For the mock 6-dim setup we use a separate collection name so we do        # not clash with any previous collection that may hold embeddings from
+        # a different model or dimensionality.
+        #
+        # We explicitly configure the vector space to use cosine distance so
+        # that Chroma's `distances` correspond to 1 - cosine_similarity.
+        # This makes it easy to expose a "vector_score" = cosine similarity
+        # to the frontend (1 - distance).
         self.collection = self.client.get_or_create_collection(
-            name="documents",
-            metadata={"description": "Document embeddings collection"}
+            name="documents_mock6",
+            metadata={
+                "description": "Document embeddings collection (mock 6-dim, cosine)",
+                "hnsw:space": "cosine",
+            },
         )
     
     def add_document_to_chroma(

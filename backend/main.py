@@ -80,6 +80,8 @@ async def add_document(doc_request: DocumentRequest):
     3. Extract entities
     4. Build graph relationships
     """
+    global _STATS_CACHE, _STATS_CACHE_LAST
+
     result = ingest_document(
         doc_id=doc_request.doc_id,
         text=doc_request.text,
@@ -87,6 +89,9 @@ async def add_document(doc_request: DocumentRequest):
     )
     
     if result["success"]:
+        # Invalidate stats cache so /stats reflects the new document immediately
+        _STATS_CACHE = None
+        _STATS_CACHE_LAST = 0.0
         return result
     else:
         raise HTTPException(status_code=500, detail=result.get("error", "Ingestion failed"))
@@ -97,8 +102,16 @@ async def add_documents(batch_request: BatchDocumentRequest):
     """
     Batch ingest multiple documents
     """
+    global _STATS_CACHE, _STATS_CACHE_LAST
+
     documents = [doc.dict() for doc in batch_request.documents]
     result = batch_ingest_documents(documents)
+
+    # If at least one document was ingested successfully, invalidate stats cache
+    if result.get("successful", 0) > 0:
+        _STATS_CACHE = None
+        _STATS_CACHE_LAST = 0.0
+
     return result
 
 
@@ -153,14 +166,14 @@ async def hybrid(
 @app.get("/graph_neighbors")
 async def get_graph_neighbors(
     doc_id: str = Query(..., description="Document identifier"),
-    depth: int = Query(1, ge=1, le=3, description="Maximum traversal depth")
+    depth: int = Query(1, ge=1, le=5, description="Maximum traversal depth (1-5)")
 ):
     """
     Get graph neighbors for a specific document
     
     Args:
         doc_id: Document identifier
-        depth: Maximum traversal depth (1-3)
+        depth: Maximum traversal depth (1-5)
     """
     result = graph_neighbors(doc_id=doc_id, depth=depth)
     
@@ -207,9 +220,14 @@ async def get_relationships(doc_id: str):
 @app.delete("/document/{doc_id}")
 async def delete_document(doc_id: str):
     """Delete a specific document from both ChromaDB and the graph."""
+    global _STATS_CACHE, _STATS_CACHE_LAST
+
     result = delete_document_service(doc_id)
 
     if result["success"]:
+        # Invalidate stats cache so /stats reflects the deletion immediately
+        _STATS_CACHE = None
+        _STATS_CACHE_LAST = 0.0
         return result
 
     # If both backends report no deletion, treat as not found; otherwise 500.
